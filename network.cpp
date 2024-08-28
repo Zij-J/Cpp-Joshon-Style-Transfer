@@ -11,15 +11,18 @@
 // 3wh -> 32wh - 128(w+h) + 128 -> 64wh -48^2(w+h) + 64^2
 
 // load network at once (for execution speed)
-Network::Network() {
+Network::Network(int input_channel_amount) {
     // need a variable recording position where layer will be inserted (update in constructors)
     OperationLayer **inserting_layer_position = &layers; 
+    int in_channel_counter = input_channel_amount;          // rename for clarity
 
     // network declartion start, instances will be connected in constructors
 
-    new Convolution(inserting_layer_position, 32, 9, 1);    // output channel amount = 32, kernel size = 9, stride = 1
-    new Convolution(inserting_layer_position, 64, 3, 2);
-    new Convolution(inserting_layer_position, 128, 3, 2);
+    new Convolution(inserting_layer_position, in_channel_counter, 32, 9, 1);    // output channel amount = 32, kernel size = 9, stride = 1
+    new Convolution(inserting_layer_position, in_channel_counter, 64, 3, 2);
+    new Convolution(inserting_layer_position, in_channel_counter, 128, 3, 2);
+
+    new Convolution(inserting_layer_position, in_channel_counter, 128, 3, 1);   // residual block
 
 
     // load data
@@ -51,47 +54,54 @@ void Network::input_image(const string file_path) {
         ErrorHandler::fatal_error("unable to open image " + file_path, __FILE__, __LINE__);
     }
 
+
+    // convert 8 bits unsigned char array to 32 bits float array
+    int total_pixel_amount = feature_maps.width * feature_maps.height * feature_maps.amount;
+    feature_maps.contents = static_cast<float *>(realloc(image, sizeof(float) * total_pixel_amount));
+    image = reinterpret_cast<stbi_uc *>(feature_maps.contents); // avoid realloc changing memory pos
+    for (int i = total_pixel_amount - 1; i >=0; --i) { // value rearrangement
+        feature_maps.contents[i] = static_cast<float>(image[i]);
+    }
+
+
     // calculate max pixels amount (worth to do cause ask memory takes time)
     int max_pixel_amount = 0;
-    int now_feature_width = feature_maps.width, now_feature_height = feature_maps.height;
+    int now_layer_index = 0, now_feature_width = feature_maps.width, now_feature_height = feature_maps.height;
     OperationLayer *now_layer = layers;
     while (now_layer != nullptr) {
 
-        if (typeid(now_layer).hash_code() == typeid(Convolution).hash_code()) {  // `is` Convoltion
+        if (typeid(*now_layer).hash_code() == typeid(Convolution).hash_code()) {  // `now_layer` is `Convoltion`
             Convolution *conv_layer = static_cast<Convolution *>(now_layer); 
             
             now_feature_width -= conv_layer->kernel_size;     // how many moves for last column/row to get to end
             now_feature_height -= conv_layer->kernel_size;
 
-            if (now_feature_width % conv_layer->stride != 0) {  // make sure width is factor of stride
-                ErrorHandler::fatal_error("feature map width mismatch kernel size and strides, can't do convolution", __FILE__, __LINE__);
-            }
-            if (now_feature_height % conv_layer->stride != 0) { 
-                ErrorHandler::fatal_error("feature map height mismatch kernel size and strides, can't do convolution", __FILE__, __LINE__);
-            }
-
-            now_feature_width = now_feature_width / conv_layer->stride + 1; // remaining pixel get
-            now_feature_height = now_feature_height / conv_layer->stride + 1;
-
-            // int now_max = now_feature_width * now_feature_height * ;
-            // if (max_pixel_amount < ) {
-            //     max_pixel_amount = ;
+            // if (now_feature_width % conv_layer->stride != 0) {  // make sure width is factor of stride
+            //     ErrorHandler::fatal_error("Layer " + to_string(now_layer_index) + " feature map width(" + to_string(now_feature_width + conv_layer->kernel_size) + ") mismatched, can't do convolution(kernel size: "+ to_string(conv_layer->kernel_size) + ", stride: " + to_string(conv_layer->stride) + ")", __FILE__, __LINE__);
+            // }
+            // if (now_feature_height % conv_layer->stride != 0) { 
+            //     ErrorHandler::fatal_error("Layer " + to_string(now_layer_index) + "feature map height(" + to_string(now_feature_height + conv_layer->kernel_size) + ") mismatched, can't do convolution(kernel size: "+ to_string(conv_layer->kernel_size) + ", stride: " + to_string(conv_layer->stride) + ")", __FILE__, __LINE__);
             // }
 
-             
+            now_feature_width = now_feature_width / conv_layer->stride + 1;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
+            now_feature_height = now_feature_height / conv_layer->stride + 1;
+
+            int now_max_pixels = now_feature_width * now_feature_height * conv_layer->out_channel_amount;
+            if (max_pixel_amount < now_max_pixels) {
+                max_pixel_amount = now_max_pixels;
+            }
         }
 
-        now_layer = now_layer->next;    
+        now_layer = now_layer->next;  
+        ++now_layer_index;  
     }
+
     // get those memory if isn't enough
-    feature_maps.contents = reinterpret_cast<float *>(image);
-    DEBUG_PRINT(max_pixel_amount, "%d");   ///////////////// 0
+    if (total_pixel_amount < max_pixel_amount) {
+        feature_maps.contents = static_cast<float *>(realloc(feature_maps.contents, sizeof(float) * max_pixel_amount));
+    }
 
-
-    // feature_maps.contents = realloc(image, );
-
-
-    // close image
+    // don't close image, we "realloc" image memory, need keeping them
     // stbi_image_free(image);
 }
 
@@ -104,17 +114,23 @@ void Network::output_file_image(const string file_path) const {
         return ;
     }
 
+    // rearrange 32 bits float value back to 8 bits unsigned char array
+    stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents);
+    for (int i = 0; i < feature_maps.width * feature_maps.height * feature_maps.amount; ++i) { // value rearrangement
+        image[i] = static_cast<stbi_uc>(feature_maps.contents[i]);
+    }
+
     // is png
     if (file_path.substr(file_path.length() - 3).compare("png") == 0) {
         // return 1 is success (stride_in_byte: padding between rows, usually for memory alignment)
-        if (stbi_write_png(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, feature_maps.contents, 0) == 0) { 
+        if (stbi_write_png(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, image, 0) == 0) { 
             ErrorHandler::fatal_error("fail to save " + file_path, __FILE__, __LINE__);
         }
     }
     // is jpg
     else {
         // return 1 is success
-        if (stbi_write_jpg(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, feature_maps.contents, 90) == 0) {
+        if (stbi_write_jpg(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, image, 90) == 0) {
             ErrorHandler::fatal_error("fail to save " + file_path, __FILE__, __LINE__);
         }
     }
@@ -141,16 +157,20 @@ void Network::inference() {
 
 
 
-Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, int out_channel_amount, int kernel_size, int stride)
+Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride)
 : OperationLayer(layer_inserting_position),
-out_channel_amount(out_channel_amount),
 kernel_size(kernel_size),
-stride(stride) {
+stride(stride),
+in_channel_amount(in_channel_counter),
+out_channel_amount(out_channel_amount) {
+
 
     if (stride <= 0) {
         ErrorHandler::fatal_error("stride of convolution layer must > 0", __FILE__, __LINE__);
     }
 
+    
+    in_channel_counter = out_channel_amount; // next input has more channel now
     ++total_initialized_layer_amount;
 }
 

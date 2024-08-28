@@ -7,8 +7,8 @@
 
 int main(void) {
 
-    // load network
-    Network net;
+    // load network(3 channel: RGB)
+    Network net(3);
 
     // open image
     net.input_image(INPUT_IMAGE);

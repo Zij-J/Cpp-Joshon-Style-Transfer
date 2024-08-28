@@ -12,7 +12,7 @@ using namespace std;
 class Network {
 public:
     
-    Network();
+    Network(int input_channel_amount);
     ~Network();
 
     void inference();
@@ -55,22 +55,17 @@ private:
 
     class Convolution: public OperationLayer {
     public:
-        Convolution(OperationLayer ** &layer_inserting_position, int out_channel_amount, int kernel_size, int stride = 1);
+        Convolution(OperationLayer ** &layer_inserting_position, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride = 1);
         ~Convolution() {}
-    
-        int get_kernel_amount() const {
-            return out_channel_amount; // need to know input
-        }
         void inference();
-        // int get_total_initialized_layer_amount() const {}
 
         const int kernel_size;
         const int stride;
+        const int in_channel_amount;
+        const int out_channel_amount;
         
-
     private:
         static int total_initialized_layer_amount;
-        const int out_channel_amount;
     };
 
 
