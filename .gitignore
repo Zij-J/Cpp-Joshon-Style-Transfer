@@ -1,0 +1,10 @@
+/.vscode
+
+/*.exe
+/*.o
+/*.d
+
+# input, output, model file
+/contents
+/outputs
+/models

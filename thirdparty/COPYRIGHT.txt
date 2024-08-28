@@ -1,0 +1,10 @@
+# Exhaustive licensing information for files in ./thirdparty
+# detail licenses of each library can be found in their respective dictonary, e.g. `./std/LICENSE`
+# =========================================================================
+
+Files: ./std/*
+Upstream-Name: stb single-file public domain libraries for C/C++
+Source: https://github.com/nothings/stb/tree/master?tab=License-1-ov-file
+Copyright:  2017 Sean Barrett
+License: MIT License
+
