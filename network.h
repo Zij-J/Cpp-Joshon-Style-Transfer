@@ -12,12 +12,11 @@ using namespace std;
 class Network {
 public:
     
-    Network(int input_channel_amount);
+    Network(int input_channel_amount, string model_path);
     ~Network();
 
     void inference();
 
-    void convoltion(int out_channel_num, int kernel_size, int stride = 1);
 
     void transpose_convoltion();
     
@@ -25,15 +24,16 @@ public:
     void instance_normalization();
     
     
-    void input_image(const string file_path);
-    void output_file_image(const string file_path) const;
+    void input_image(string file_path);
+    void output_file_image(string file_path);
 
 
 private:
     
     typedef struct FeatureMap_t {
         // unsigned short *contents;   // 16 bits for addition of three 0-255 channel 
-        float *contents;    // machine laerning usually using float & small numbers (in origin, it convert 0-255 to 0-1)
+        float *contents_front;   // double buffer(show)  // machine laerning usually using float & small numbers (in origin, it convert 0-255 to 0-1)
+        float *contents_back;    // double buffer(prepare)
         int amount;
         int width;
         int height;
@@ -47,17 +47,16 @@ private:
             layer_inserting_position = &next; // next position is `this->next`
         }
         virtual ~OperationLayer() {}    // allow overrid + be called when derived destructor calls
-        virtual void inference() = 0;
-        // virtual int get_total_initialized_layer_amount() const = 0;
+        virtual void inference(Network *in_network) = 0;
 
         OperationLayer *next = nullptr; // linked-list fast&easy access point
     };
 
     class Convolution: public OperationLayer {
     public:
-        Convolution(OperationLayer ** &layer_inserting_position, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride = 1);
-        ~Convolution() {}
-        void inference();
+        Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride = 1, bool is_zero_padding = false);
+        ~Convolution();
+        void inference(Network *network);
 
         const int kernel_size;
         const int stride;
@@ -66,10 +65,21 @@ private:
         
     private:
         static int total_initialized_layer_amount;
+        float *kernels = nullptr;
+        float *biases = nullptr;
+        bool is_zero_padding;
     };
 
 
-    FeatureMaps feature_maps = (FeatureMaps){.contents = nullptr, .amount = 0, .width = 0, .height = 0}; // default has no feature maps
+    // double buffer technique, swap to preserve front to back, then can write data to new front
+    void swap_feature_contents_buffers() {
+        float *temp = feature_maps.contents_back; 
+        feature_maps.contents_back = feature_maps.contents_front;
+        feature_maps.contents_front = temp; 
+    }
+
+
+    FeatureMaps feature_maps = (FeatureMaps){.contents_front = nullptr, .contents_back = nullptr, .amount = 0, .width = 0, .height = 0}; // default has no feature maps
     OperationLayer *layers = nullptr;
 
     // kernel data structure: Godot-like Matrix(row major storage, column major calculation)

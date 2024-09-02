@@ -11,27 +11,33 @@
 // 3wh -> 32wh - 128(w+h) + 128 -> 64wh -48^2(w+h) + 64^2
 
 // load network at once (for execution speed)
-Network::Network(int input_channel_amount) {
-    // need a variable recording position where layer will be inserted (update in constructors)
-    OperationLayer **inserting_layer_position = &layers; 
+Network::Network(int input_channel_amount, string model_path) {
+    // variables used/update in constructors
+    OperationLayer **inserting_layer_position = &layers;    // recording position where layer will be
+    FILE *model_file = fopen(model_path.c_str(), "rb");      // weight file(binary)
+    if (model_file == nullptr) {
+        ErrorHandler::fatal_error("can't open model file " + model_path, __FILE__, __LINE__);
+    }
     int in_channel_counter = input_channel_amount;          // rename for clarity
 
     // network declartion start, instances will be connected in constructors
 
-    new Convolution(inserting_layer_position, in_channel_counter, 32, 9, 1);    // output channel amount = 32, kernel size = 9, stride = 1
-    new Convolution(inserting_layer_position, in_channel_counter, 64, 3, 2);
-    new Convolution(inserting_layer_position, in_channel_counter, 128, 3, 2);
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 9, 1, true);    // output channel amount = 32, kernel size = 9, stride = 1
+    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2, false);
+    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2, false);
 
-    new Convolution(inserting_layer_position, in_channel_counter, 128, 3, 1);   // residual block
+    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
 
 
-    // load data
+    // close weight file
+    fclose(model_file);
 }
 
 // free Network
 Network::~Network() {
     // free whole array representing `stbi_load`ed image & our feature maps
-    stbi_image_free(feature_maps.contents);    
+    stbi_image_free(feature_maps.contents_front);    // can be used as normal free
+    stbi_image_free(feature_maps.contents_back);    
 
     // free layers (base destructor `virtual`ed, can free derived)
     OperationLayer *now_layer = layers;
@@ -44,7 +50,7 @@ Network::~Network() {
 
 
 // open an image as feature maps
-void Network::input_image(const string file_path) {
+void Network::input_image(string file_path) {
     // image open & update Network feature map info
     // feature map stored in 1D row-major array, from front to end: R,G,B pixel 1 then R,G,B pixel 2... (uc: unsigned char, 0-255)
     feature_maps.amount = 3;    // desired channels (RGB)
@@ -55,12 +61,21 @@ void Network::input_image(const string file_path) {
     }
 
 
-    // convert 8 bits unsigned char array to 32 bits float array
+    // convert 8 bits unsigned char array to 32 bits float array (**tensor form**,  **planar storage**)
     int total_pixel_amount = feature_maps.width * feature_maps.height * feature_maps.amount;
-    feature_maps.contents = static_cast<float *>(realloc(image, sizeof(float) * total_pixel_amount));
-    image = reinterpret_cast<stbi_uc *>(feature_maps.contents); // avoid realloc changing memory pos
-    for (int i = total_pixel_amount - 1; i >=0; --i) { // value rearrangement
-        feature_maps.contents[i] = static_cast<float>(image[i]);
+    feature_maps.contents_back = static_cast<float *>(realloc(image, sizeof(float) * total_pixel_amount));
+    feature_maps.contents_front = static_cast<float *>(malloc(sizeof(float) * total_pixel_amount));
+    if (feature_maps.contents_front == nullptr || feature_maps.contents_back == nullptr) {
+        ErrorHandler::fatal_error("insufficient memory for opening image", __FILE__, __LINE__);
+    }
+    image = reinterpret_cast<stbi_uc *>(feature_maps.contents_back); // avoid realloc changing memory pos
+    // value & planar rearrangement (back to front)
+    int real_pixel_amount = feature_maps.width * feature_maps.height; // real pixel amount(RGB as 1)
+    for (int i = 0; i < real_pixel_amount; ++i) {  // to planar (NEED DOUBLE BUFFER to not overwrite origin)
+        // image[i] = static_cast<float>(image[i]) / 255.0f; // to tensor 
+        feature_maps.contents_front[i] = static_cast<float>(image[i * feature_maps.amount]) / 255.0f; // red (0,3,6 to first 0,1,2)
+        feature_maps.contents_front[real_pixel_amount + i] = static_cast<float>(image[1 + i * feature_maps.amount]) / 255.0f; // green (1,4,7 to second 0,1,2)
+        feature_maps.contents_front[2 * real_pixel_amount + i] = static_cast<float>(image[2 + i * feature_maps.amount]) / 255.0f; // green (2,5,8 to third 0,1,2)
     }
 
 
@@ -76,17 +91,10 @@ void Network::input_image(const string file_path) {
             now_feature_width -= conv_layer->kernel_size;     // how many moves for last column/row to get to end
             now_feature_height -= conv_layer->kernel_size;
 
-            // if (now_feature_width % conv_layer->stride != 0) {  // make sure width is factor of stride
-            //     ErrorHandler::fatal_error("Layer " + to_string(now_layer_index) + " feature map width(" + to_string(now_feature_width + conv_layer->kernel_size) + ") mismatched, can't do convolution(kernel size: "+ to_string(conv_layer->kernel_size) + ", stride: " + to_string(conv_layer->stride) + ")", __FILE__, __LINE__);
-            // }
-            // if (now_feature_height % conv_layer->stride != 0) { 
-            //     ErrorHandler::fatal_error("Layer " + to_string(now_layer_index) + "feature map height(" + to_string(now_feature_height + conv_layer->kernel_size) + ") mismatched, can't do convolution(kernel size: "+ to_string(conv_layer->kernel_size) + ", stride: " + to_string(conv_layer->stride) + ")", __FILE__, __LINE__);
-            // }
-
             now_feature_width = now_feature_width / conv_layer->stride + 1;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
             now_feature_height = now_feature_height / conv_layer->stride + 1;
 
-            int now_max_pixels = now_feature_width * now_feature_height * conv_layer->out_channel_amount;
+            int now_max_pixels = (now_feature_width * now_feature_height) * conv_layer->out_channel_amount; // a output = every input has kerenl, sum them (so no input channel amount needed)
             if (max_pixel_amount < now_max_pixels) {
                 max_pixel_amount = now_max_pixels;
             }
@@ -97,8 +105,14 @@ void Network::input_image(const string file_path) {
     }
 
     // get those memory if isn't enough
+    DEBUG_PRINT(total_pixel_amount, "%d");
+    DEBUG_PRINT(max_pixel_amount, "%d");
     if (total_pixel_amount < max_pixel_amount) {
-        feature_maps.contents = static_cast<float *>(realloc(feature_maps.contents, sizeof(float) * max_pixel_amount));
+        feature_maps.contents_front = static_cast<float *>(realloc(feature_maps.contents_front, sizeof(float) * max_pixel_amount));
+        feature_maps.contents_back = static_cast<float *>(realloc(feature_maps.contents_back, sizeof(float) * max_pixel_amount));
+        if (feature_maps.contents_front == nullptr || feature_maps.contents_back == nullptr) {
+            ErrorHandler::fatal_error("insufficient memory for opening image", __FILE__, __LINE__);
+        }
     }
 
     // don't close image, we "realloc" image memory, need keeping them
@@ -106,18 +120,27 @@ void Network::input_image(const string file_path) {
 }
 
 
-// output network storing image to disk (png/jpg)
-void Network::output_file_image(const string file_path) const {
+// output network storing image(contents_back) to disk (png/jpg), no `const`: using double buffer, `contents_back` may differ
+void Network::output_file_image(string file_path) {
     // no feature maps, don't do output
     if (feature_maps.amount == 0) {
         ErrorHandler::warning("no image inputted into network, nothing outputted", __FILE__, __LINE__);
         return ;
     }
 
-    // rearrange 32 bits float value back to 8 bits unsigned char array
-    stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents);
-    for (int i = 0; i < feature_maps.width * feature_maps.height * feature_maps.amount; ++i) { // value rearrangement
-        image[i] = static_cast<stbi_uc>(feature_maps.contents[i]);
+    // rearrange 32 bits float value back to 8 bits unsigned char array(**float form**, **interleaved storage**)
+    // stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents_front);
+    // for (int i = 0; i < feature_maps.width * feature_maps.height * feature_maps.amount; ++i) { // value rearrangement
+    //     image[i] = static_cast<stbi_uc>(feature_maps.contents_front[i] * 255.0f); // to normal float
+    // }
+    int real_pixel_amount = feature_maps.width * feature_maps.height;
+    swap_feature_contents_buffers();   // preserve original `contents_front`
+    stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents_front);
+    for (int i = 0; i < real_pixel_amount; ++i) { // to interleaved (NEED DOUBLE BUFFER to not overwrite origin)
+        // image[i] = static_cast<stbi_uc>(feature_maps.contents_back[i] * 255.0f); // to normal float
+        image[i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[i] * 255.0f); // red (0,1,2 to 0,3,6)
+        image[1 + i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[real_pixel_amount + i] * 255.0f); // green (second 0,1,2 to 1,4,7)
+        image[2 + i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[2 * real_pixel_amount + i] * 255.0f); // blue (third 0,1,2 to 2,5,8)
     }
 
     // is png
@@ -135,6 +158,7 @@ void Network::output_file_image(const string file_path) const {
         }
     }
 
+    swap_feature_contents_buffers();   // swap original `content_front` back
     ErrorHandler::success_notice(file_path + " saved", __FILE__, __LINE__);
 }
 
@@ -150,60 +174,104 @@ void Network::inference() {
     // every layer do inference, done!
     OperationLayer *now_layer = layers;
     while (now_layer != nullptr) {
-        now_layer->inference();
+        now_layer->inference(this);
         now_layer = now_layer->next;
     }
 }
 
 
 
-Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride)
+Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride, bool is_zero_padding)
 : OperationLayer(layer_inserting_position),
 kernel_size(kernel_size),
 stride(stride),
 in_channel_amount(in_channel_counter),
-out_channel_amount(out_channel_amount) {
-
+out_channel_amount(out_channel_amount),
+is_zero_padding(is_zero_padding) {
 
     if (stride <= 0) {
         ErrorHandler::fatal_error("stride of convolution layer must > 0", __FILE__, __LINE__);
     }
 
+    // get memories
+    size_t kernel_pixel_needed = kernel_size * kernel_size * in_channel_amount * out_channel_amount;     
+    kernels = static_cast<float *>(malloc(sizeof(float) * kernel_pixel_needed));
+    biases = static_cast<float *>(malloc(sizeof(float) * out_channel_amount));
+    if (kernels == nullptr || biases == nullptr) {
+        ErrorHandler::fatal_error("insufficient memory for convoltion " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+    }
+
+    // load model file (.model to .bin)
+    if (fread(kernels, sizeof(float), kernel_pixel_needed, model_file) < kernel_pixel_needed) {
+        ErrorHandler::fatal_error("model in file and model constructed mismatched in convoltion " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+    }
+    if (fread(biases, sizeof(float), out_channel_amount, model_file) < static_cast<size_t>(out_channel_amount)) {
+        ErrorHandler::fatal_error("model in file and model constructed mismatched in convoltion " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+    }
     
     in_channel_counter = out_channel_amount; // next input has more channel now
-    ++total_initialized_layer_amount;
+    ++total_initialized_layer_amount;   // ++init index
+}
+
+Network::Convolution::~Convolution() {
+    free(kernels);
+    free(biases);
 }
 
 
-void Network::Convolution::inference() {
-    // 
+// normal Convolution in C++
+void Network::Convolution::inference(Network *network) {
+    // preserve data, then do calculation
+    network->swap_feature_contents_buffers();
+    
+    // every kernel
+    for (int kernel_index = 0; kernel_index < out_channel_amount; ++kernel_index) {
+
+        // every input channels
+        for (int in_channel_index = 0; in_channel_index < in_channel_amount; ++in_channel_index) {
+
+            // do convoltion
+
+
+
+
+
+            // input channel number >= kernel number, can directly store in input memories
+            // input channel number < kernel number, ??? calculation? (not important for now)
+            
+            // for ()
+
+            // plus bias
+
+        }
+
+        // merge input channels into one
+    }
+
+
+
+
+    // store in new feature map(old space reused)
+
+    // merge feature maps into one
+    // for (int pixel_index = 0; pixel_index < feature_maps.width * feature_maps.height; ++pixel_index) {
+    //     int merged_value = 0;
+    //     for (int channel_index = 0; channel_index < feature_maps.amount; ++channel_index) {
+    //         merged_value += feature_maps.contents[pixel_index * feature_maps.amount + channel_index];
+    //     }
+
+    //     feature_maps.contents[pixel_index] = merged_value;
+    // }
+
+    
+    // update Network feature map info
+    network->feature_maps.amount = 3;
+    network->feature_maps.width = (network->feature_maps.width - kernel_size) / stride + 1;
+    network->feature_maps.height = (network->feature_maps.height - kernel_size) / stride + 1;
+    // DEBUG_PRINT(stride, "%d");
+
+
     DEBUG_PRINT(total_initialized_layer_amount--, "%d");
 }
 
 int Network::Convolution::total_initialized_layer_amount = 0;
-
-
-
-// normal convoltion in C++
-void Network::convoltion(int out_channel_num, int kernel_size, int stride) {
-    // merge feature maps into one
-    for (int pixel_index = 0; pixel_index < feature_maps.width * feature_maps.height; ++pixel_index) {
-        int merged_value = 0;
-        for (int channel_index = 0; channel_index < feature_maps.amount; ++channel_index) {
-            merged_value += feature_maps.contents[pixel_index * feature_maps.amount + channel_index];
-        }
-
-        feature_maps.contents[pixel_index] = merged_value;
-    }
-
-    // every kernel
-    feature_maps.amount = 1;
-
-        // do convoltion
-
-        // store in new feature map(old space reused)
-
-    
-    // update Network feature map info
-    // DEBUG_PRINT(stride, "%d");
-}
