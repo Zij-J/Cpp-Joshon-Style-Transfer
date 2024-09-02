@@ -62,12 +62,12 @@ private:
         const int stride;
         const int in_channel_amount;
         const int out_channel_amount;
+        const bool is_zero_padding;
         
     private:
         static int total_initialized_layer_amount;
         float *kernels = nullptr;
         float *biases = nullptr;
-        bool is_zero_padding;
     };
 
 

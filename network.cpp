@@ -91,8 +91,8 @@ void Network::input_image(string file_path) {
             now_feature_width -= conv_layer->kernel_size;     // how many moves for last column/row to get to end
             now_feature_height -= conv_layer->kernel_size;
 
-            now_feature_width = now_feature_width / conv_layer->stride + 1;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
-            now_feature_height = now_feature_height / conv_layer->stride + 1;
+            now_feature_width = now_feature_width / conv_layer->stride + 1 + 2 * conv_layer->is_zero_padding;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
+            now_feature_height = now_feature_height / conv_layer->stride + 1 + 2 * conv_layer->is_zero_padding;
 
             int now_max_pixels = (now_feature_width * now_feature_height) * conv_layer->out_channel_amount; // a output = every input has kerenl, sum them (so no input channel amount needed)
             if (max_pixel_amount < now_max_pixels) {
@@ -129,10 +129,6 @@ void Network::output_file_image(string file_path) {
     }
 
     // rearrange 32 bits float value back to 8 bits unsigned char array(**float form**, **interleaved storage**)
-    // stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents_front);
-    // for (int i = 0; i < feature_maps.width * feature_maps.height * feature_maps.amount; ++i) { // value rearrangement
-    //     image[i] = static_cast<stbi_uc>(feature_maps.contents_front[i] * 255.0f); // to normal float
-    // }
     int real_pixel_amount = feature_maps.width * feature_maps.height;
     swap_feature_contents_buffers();   // preserve original `contents_front`
     stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents_front);
@@ -145,8 +141,8 @@ void Network::output_file_image(string file_path) {
 
     // is png
     if (file_path.substr(file_path.length() - 3).compare("png") == 0) {
-        // return 1 is success (stride_in_byte: padding between rows, usually for memory alignment)
-        if (stbi_write_png(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, image, 0) == 0) { 
+        // return 1 is success (stride_in_byte: number of bytes between first row and the second)
+        if (stbi_write_png(file_path.c_str(), feature_maps.width, feature_maps.height, feature_maps.amount, image, feature_maps.width * 3) == 0) { 
             ErrorHandler::fatal_error("fail to save " + file_path, __FILE__, __LINE__);
         }
     }
@@ -248,6 +244,9 @@ void Network::Convolution::inference(Network *network) {
         // merge input channels into one
     }
 
+    // comment out this when finish!
+    network->swap_feature_contents_buffers();
+
 
 
 
@@ -264,14 +263,27 @@ void Network::Convolution::inference(Network *network) {
     // }
 
     
+    
     // update Network feature map info
-    network->feature_maps.amount = 3;
-    network->feature_maps.width = (network->feature_maps.width - kernel_size) / stride + 1;
-    network->feature_maps.height = (network->feature_maps.height - kernel_size) / stride + 1;
-    // DEBUG_PRINT(stride, "%d");
+    // network->feature_maps.amount = out_channel_amount;
+    // network->feature_maps.width = (network->feature_maps.width - kernel_size) / stride + 1 + 2 * is_zero_padding;
+    // network->feature_maps.height = (network->feature_maps.height - kernel_size) / stride + 1 + 2 * is_zero_padding;
 
 
-    DEBUG_PRINT(total_initialized_layer_amount--, "%d");
+    // save indivual channels
+    for (int i = 0; i < network->feature_maps.amount; ++i) {
+        string output_str = "test_outputs/conv0_" + to_string(i) + ".jpg";
+        stbi_uc image[network->feature_maps.width * network->feature_maps.height];
+        float *ori_image = &network->feature_maps.contents_front[i * network->feature_maps.width * network->feature_maps.height];
+        for (int i = 0; i < network->feature_maps.width * network->feature_maps.height; ++i) { // value rearrangement
+            image[i] = static_cast<stbi_uc>(ori_image[i] * 255.0f); // to normal float
+        }
+
+        if (stbi_write_jpg(output_str.c_str(), network->feature_maps.width, network->feature_maps.height, 1, image, 100) == 0) { 
+            ErrorHandler::fatal_error("fail to save " + output_str, __FILE__, __LINE__);
+        }
+    }
+    DEBUG_PRINT(total_initialized_layer_amount--, "%d");   
 }
 
 int Network::Convolution::total_initialized_layer_amount = 0;

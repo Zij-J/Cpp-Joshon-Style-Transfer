@@ -17,6 +17,7 @@ int main(void) {
     net.inference();
     
     int halt;
+    cout << "enter something to continue..." << endl;
     cin >> halt;
     
 
