@@ -5,6 +5,14 @@
 
 #define DEFAULT_MAX_FEATURE_MAP 128  // make it same as max feature map yoou have for speed
 
+// input image tensor normalizing values from ImageNet
+#define RED_NORMALIZE_MEAN 0.485f
+#define GREEN_NORMALIZE_MEAN 0.456f
+#define BLUE_NORMALIZE_MEAN 0.406f
+#define RED_NORMALIZE_STD 0.229f
+#define GREEN_NORMALIZE_STD 0.224f
+#define BLUE_NORMALIZE_STD 0.225f
+
 // 3 -> 32 -> 64 -> 128
 // 9*9 stride 1, 3*3 stide 2, 3*3 stide 2
 // w*h*3 -> (w-2)*(h-2)*32 -> (w-6)*(h-6)*64 -> (w-10)*(h-10)*128 
@@ -72,10 +80,10 @@ void Network::input_image(string file_path) {
     // value & planar rearrangement (back to front)
     int real_pixel_amount = feature_maps.width * feature_maps.height; // real pixel amount(RGB as 1)
     for (int i = 0; i < real_pixel_amount; ++i) {  // to planar (NEED DOUBLE BUFFER to not overwrite origin)
-        // image[i] = static_cast<float>(image[i]) / 255.0f; // to tensor 
-        feature_maps.contents_front[i] = static_cast<float>(image[i * feature_maps.amount]) / 255.0f; // red (0,3,6 to first 0,1,2)
-        feature_maps.contents_front[real_pixel_amount + i] = static_cast<float>(image[1 + i * feature_maps.amount]) / 255.0f; // green (1,4,7 to second 0,1,2)
-        feature_maps.contents_front[2 * real_pixel_amount + i] = static_cast<float>(image[2 + i * feature_maps.amount]) / 255.0f; // green (2,5,8 to third 0,1,2)
+        // image[i] = static_cast<float>(image[i]) / 255.0f; // to tensor (normalized)
+        feature_maps.contents_front[i] = (static_cast<float>(image[i * feature_maps.amount]) / 255.0f - RED_NORMALIZE_MEAN) / RED_NORMALIZE_STD; // red (0,3,6 to first 0,1,2)
+        feature_maps.contents_front[real_pixel_amount + i] = (static_cast<float>(image[1 + i * feature_maps.amount]) / 255.0f - GREEN_NORMALIZE_MEAN) / GREEN_NORMALIZE_STD; // green (1,4,7 to second 0,1,2)
+        feature_maps.contents_front[2 * real_pixel_amount + i] = (static_cast<float>(image[2 + i * feature_maps.amount]) / 255.0f - BLUE_NORMALIZE_MEAN) / BLUE_NORMALIZE_STD; // green (2,5,8 to third 0,1,2)
     }
 
 
@@ -134,9 +142,9 @@ void Network::output_file_image(string file_path) {
     stbi_uc *image = reinterpret_cast<stbi_uc *>(feature_maps.contents_front);
     for (int i = 0; i < real_pixel_amount; ++i) { // to interleaved (NEED DOUBLE BUFFER to not overwrite origin)
         // image[i] = static_cast<stbi_uc>(feature_maps.contents_back[i] * 255.0f); // to normal float
-        image[i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[i] * 255.0f); // red (0,1,2 to 0,3,6)
-        image[1 + i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[real_pixel_amount + i] * 255.0f); // green (second 0,1,2 to 1,4,7)
-        image[2 + i * feature_maps.amount] = static_cast<stbi_uc>(feature_maps.contents_back[2 * real_pixel_amount + i] * 255.0f); // blue (third 0,1,2 to 2,5,8)
+        image[i * feature_maps.amount] = static_cast<stbi_uc>((feature_maps.contents_back[i]  * RED_NORMALIZE_STD + RED_NORMALIZE_MEAN) * 255.0f); // red (0,1,2 to 0,3,6)
+        image[1 + i * feature_maps.amount] = static_cast<stbi_uc>((feature_maps.contents_back[real_pixel_amount + i] * GREEN_NORMALIZE_STD + GREEN_NORMALIZE_MEAN) * 255.0f); // green (second 0,1,2 to 1,4,7)
+        image[2 + i * feature_maps.amount] = static_cast<stbi_uc>((feature_maps.contents_back[2 * real_pixel_amount + i] * BLUE_NORMALIZE_STD + BLUE_NORMALIZE_MEAN) * 255.0f); // blue (third 0,1,2 to 2,5,8)
     }
 
     // is png
@@ -221,31 +229,119 @@ void Network::Convolution::inference(Network *network) {
     network->swap_feature_contents_buffers();
     
     // every kernel
-    for (int kernel_index = 0; kernel_index < out_channel_amount; ++kernel_index) {
+    // for (int kernel_index = 0; kernel_index < out_channel_amount; ++kernel_index) {
 
-        // every input channels
-        for (int in_channel_index = 0; in_channel_index < in_channel_amount; ++in_channel_index) {
+    //     // every input channels
+    //     for (int in_channel_index = 0; in_channel_index < in_channel_amount; ++in_channel_index) {
 
-            // do convoltion
-
-
-
+    //         // do convoltion
+    //         // kernels[in_channel_index] * network->feature_maps.contents_back[in_channel_index];
 
 
-            // input channel number >= kernel number, can directly store in input memories
-            // input channel number < kernel number, ??? calculation? (not important for now)
+
+    //         // input channel number >= kernel number, can directly store in input memories
+    //         // input channel number < kernel number, ??? calculation? (not important for now)
             
-            // for ()
+    //         // for ()
 
-            // plus bias
+    //         // plus bias
 
+    //     }
+
+    //     // merge input channels into one
+    // }
+
+
+    // testing
+    // int kernel_size = 3;
+    // int out_channel_amount = 1;
+    // for (int i = 0; i < 9; ++i) {
+    //     kernels[i] = 0.2f;
+    // }
+    // for (int i = 9; i < 18; ++i) {
+    //     kernels[i] = 0;
+    // }
+    // for (int i = 18; i < 27; ++i) {
+    //     kernels[i] = 0.1f;
+    // }
+    
+
+    // int out_width = (network->feature_maps.width - kernel_size) / stride + 1 + 2 * is_zero_padding;
+    int out_width = (network->feature_maps.width - kernel_size) / stride + 1;
+    // int out_height = (network->feature_maps.height - kernel_size) / stride + 1 + 2 * is_zero_padding;
+    int out_height = (network->feature_maps.height - kernel_size) / stride + 1;
+    int in_width_index = 0, in_height_index = 0; // started from left-upmost pixel of input
+    // if (is_zero_padding) {
+    //     in_width_index = -1;
+    //     in_height_index = -1;
+    // }
+    // int in_index_width_bound = network->feature_maps.width - kernel_size + 1 + is_zero_padding;
+    int in_index_width_bound = network->feature_maps.width - kernel_size + 1;   // -kernel_size: indeces available before first out-of-bound(width), +1: first uable to fit kernel_size
+    // int in_index_height_bound = network->feature_maps.height - kernel_size + 1 + is_zero_padding;
+    int in_index_height_bound = network->feature_maps.height - kernel_size + 1;
+
+    float *now_kernel = kernels;
+    float *now_bias = biases;
+
+    // for every pixel in output
+    for (int out_index = 0; out_index < out_width * out_height * out_channel_amount; ++out_index) {
+
+        // get correspond left-upmost pixel of input
+        int in_left_up_index = network->feature_maps.width * in_height_index + in_width_index;
+
+        // for every in channels (has corresponding kernel)
+        float sum = 0; 
+        for (int in_channel_index = 0; in_channel_index < network->feature_maps.amount; ++in_channel_index) {
+
+            // get corresponding kernel, input feature contents
+            float *now_in_kernel = now_kernel + kernel_size * kernel_size * in_channel_index;    // In0_Out0, In1_Out0, In2_Out0, ... (ensured is this)
+            // float *now_in_kernel = now_kernel + kernel_size * kernel_size * out_channel_amount * in_channel_index;  // In0_Out0, In0_Out1, In0_Out2, ...
+            float *now_in_content = &network->feature_maps.contents_back[network->feature_maps.width * network->feature_maps.height * in_channel_index];
+
+            // one 3*3 convolution (zero padding + bias)
+            for (int conv_height_index = 0; conv_height_index < kernel_size; ++conv_height_index) {
+                for (int conv_width_index = 0; conv_width_index < kernel_size; ++conv_width_index) {
+
+                    // if (in_width_index == -1 || in_height_index == -1 || in_width_index > in_index_width_bound || in_height_index > in_index_height_bound) { // zero padding
+                    //     continue;
+                    // }
+                    
+                    int now_in_index = in_left_up_index + network->feature_maps.width * conv_height_index + conv_width_index;
+                    
+                    sum += now_in_kernel[kernel_size * conv_height_index + conv_width_index] * now_in_content[now_in_index];
+                    // if (in_channel_index == 2)
+                    //     sum += 0.1f * now_in_content[now_in_index];
+                    // if (in_channel_index == 0)
+                    //     sum += 0.2f * now_in_content[now_in_index];
+                    // sum = now_in_content[now_in_index];
+                }
+            }
+        } 
+        network->feature_maps.contents_front[out_index] = sum + *now_bias;
+        // network->feature_maps.contents_front[out_index] = sum;
+
+        // update width & height index
+        ++in_width_index;
+        if (in_width_index == in_index_width_bound)  {   // can't go left, next row
+            in_width_index = 0;
+            ++in_height_index;
+
+            if (in_height_index == in_index_height_bound) { // can't go down, now kernel finished convolution 
+                in_height_index = 0;
+                // DEBUG_PRINT(*now_kernel, "%.10f");
+                now_kernel += kernel_size * kernel_size * network->feature_maps.amount; // In0_Out0, In1_Out0, In2_Out0, ...
+                ++now_bias;
+                // now_kernel += kernel_size * kernel_size; // In0_Out0, In0_Out1, In0_Out2, ...
+            }
         }
-
-        // merge input channels into one
     }
 
+
+    
+
+
     // comment out this when finish!
-    network->swap_feature_contents_buffers();
+    // network->swap_feature_contents_buffers();
 
 
 
@@ -265,9 +361,11 @@ void Network::Convolution::inference(Network *network) {
     
     
     // update Network feature map info
-    // network->feature_maps.amount = out_channel_amount;
+    network->feature_maps.amount = out_channel_amount;
     // network->feature_maps.width = (network->feature_maps.width - kernel_size) / stride + 1 + 2 * is_zero_padding;
+    network->feature_maps.width = out_width;
     // network->feature_maps.height = (network->feature_maps.height - kernel_size) / stride + 1 + 2 * is_zero_padding;
+    network->feature_maps.height = out_height;
 
 
     // save indivual channels
@@ -276,7 +374,13 @@ void Network::Convolution::inference(Network *network) {
         stbi_uc image[network->feature_maps.width * network->feature_maps.height];
         float *ori_image = &network->feature_maps.contents_front[i * network->feature_maps.width * network->feature_maps.height];
         for (int i = 0; i < network->feature_maps.width * network->feature_maps.height; ++i) { // value rearrangement
-            image[i] = static_cast<stbi_uc>(ori_image[i] * 255.0f); // to normal float
+            float noraml_value = ori_image[i] * 255.0f; // to normal float
+            if (noraml_value > 255.0f) // clipping (needed!)
+                noraml_value = 255.0f;
+            if (noraml_value < 0.0f)
+                noraml_value = 0.0f;
+
+            image[i] = static_cast<stbi_uc>(noraml_value); 
         }
 
         if (stbi_write_jpg(output_str.c_str(), network->feature_maps.width, network->feature_maps.height, 1, image, 100) == 0) { 
