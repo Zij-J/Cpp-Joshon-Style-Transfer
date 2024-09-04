@@ -83,6 +83,15 @@ private:
         float *biases = nullptr;
     };
 
+    class ReLU: public OperationLayer {
+    public:
+        ReLU(OperationLayer ** &layer_inserting_position): OperationLayer(layer_inserting_position) {++total_initialized_layer_amount;}
+        ~ReLU() {}
+        void inference(Network *network);
+    
+    private:
+        static int total_initialized_layer_amount;
+    };
 
     // double buffer technique, swap to preserve front to back, then can write data to new front
     void swap_feature_contents_buffers() {

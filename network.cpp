@@ -33,9 +33,13 @@ Network::Network(int input_channel_amount, string model_path) {
     // down sampling
     new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 9, 1, 4);    // output channel amount = 32, kernel size = 9, stride = 1, reflect_padding_amount = 4
     new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
-
+    new ReLU(inserting_layer_position);
 
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2);
+    // new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+    // new ReLU(inserting_layer_position);
+
+
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2);
 
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
@@ -479,5 +483,22 @@ void Network::InstanceNormalization::inference(Network *network) {
     DEBUG_PRINT(InstanceNormalization::total_initialized_layer_amount--, "%d");
 }
 
-
 int Network::InstanceNormalization::total_initialized_layer_amount = 0;
+
+
+
+
+void Network::ReLU::inference(Network *network) {
+
+    int all_total_pixels = network->feature_maps.width * network->feature_maps.height * network->feature_maps.amount;
+    
+    for (int i = 0; i < all_total_pixels; ++i) {
+        if (network->feature_maps.contents_front[i] < 0) {  // < 0 become 0
+            network->feature_maps.contents_front[i] = 0;
+        }
+    }
+
+    DEBUG_PRINT(ReLU::total_initialized_layer_amount--, "%d");
+}
+
+int Network::ReLU::total_initialized_layer_amount = 0;
