@@ -30,9 +30,9 @@ Network::Network(int input_channel_amount, string model_path) {
 
     // network declartion start, instances will be connected in constructors
 
-    new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 9, 1, true);    // output channel amount = 32, kernel size = 9, stride = 1
-    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2, false);
-    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2, false);
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 9, 1, 4);    // output channel amount = 32, kernel size = 9, stride = 1, reflect_padding_amount = 4
+    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2);
+    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2);
 
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
 
@@ -99,8 +99,8 @@ void Network::input_image(string file_path) {
             now_feature_width -= conv_layer->kernel_size;     // how many moves for last column/row to get to end
             now_feature_height -= conv_layer->kernel_size;
 
-            now_feature_width = now_feature_width / conv_layer->stride + 1 + 2 * conv_layer->is_zero_padding;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
-            now_feature_height = now_feature_height / conv_layer->stride + 1 + 2 * conv_layer->is_zero_padding;
+            now_feature_width = (now_feature_width + 2 * conv_layer->reflect_padding_amount) / conv_layer->stride + 1 ;     // remaining pixel get (if Convolution can't scan whole image, it'll simply stop, discarding the edge)
+            now_feature_height = (now_feature_height + 2 * conv_layer->reflect_padding_amount) / conv_layer->stride + 1;
 
             int now_max_pixels = (now_feature_width * now_feature_height) * conv_layer->out_channel_amount; // a output = every input has kerenl, sum them (so no input channel amount needed)
             if (max_pixel_amount < now_max_pixels) {
@@ -184,14 +184,14 @@ void Network::inference() {
 }
 
 
-
-Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride, bool is_zero_padding)
+// reflect_padding_amount: surround input with `reflect_padding_amount` reflected pixels
+Network::Convolution::Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride, int reflect_padding_amount)
 : OperationLayer(layer_inserting_position),
 kernel_size(kernel_size),
 stride(stride),
 in_channel_amount(in_channel_counter),
 out_channel_amount(out_channel_amount),
-is_zero_padding(is_zero_padding) {
+reflect_padding_amount(reflect_padding_amount) {
 
     if (stride <= 0) {
         ErrorHandler::fatal_error("stride of convolution layer must > 0", __FILE__, __LINE__);
@@ -225,60 +225,44 @@ Network::Convolution::~Convolution() {
 
 // normal Convolution in C++
 void Network::Convolution::inference(Network *network) {
+
+    if (network->feature_maps.width < kernel_size || network->feature_maps.height < kernel_size) {
+        ErrorHandler::fatal_error("input size of convolution layer too small", __FILE__, __LINE__);
+    }
+
     // preserve data, then do calculation
     network->swap_feature_contents_buffers();
     
     // every kernel
     // for (int kernel_index = 0; kernel_index < out_channel_amount; ++kernel_index) {
-
     //     // every input channels
     //     for (int in_channel_index = 0; in_channel_index < in_channel_amount; ++in_channel_index) {
-
     //         // do convoltion
     //         // kernels[in_channel_index] * network->feature_maps.contents_back[in_channel_index];
 
-
-
     //         // input channel number >= kernel number, can directly store in input memories
-    //         // input channel number < kernel number, ??? calculation? (not important for now)
-            
-    //         // for ()
+    //         // input channel number < kernel number, ??? calculation? (**not important for now**)
 
     //         // plus bias
 
     //     }
-
     //     // merge input channels into one
     // }
 
-
-    // testing
-    // int kernel_size = 3;
-    // int out_channel_amount = 1;
-    // for (int i = 0; i < 9; ++i) {
-    //     kernels[i] = 0.2f;
-    // }
-    // for (int i = 9; i < 18; ++i) {
-    //     kernels[i] = 0;
-    // }
-    // for (int i = 18; i < 27; ++i) {
-    //     kernels[i] = 0.1f;
-    // }
     
 
-    // int out_width = (network->feature_maps.width - kernel_size) / stride + 1 + 2 * is_zero_padding;
-    int out_width = (network->feature_maps.width - kernel_size) / stride + 1;
-    // int out_height = (network->feature_maps.height - kernel_size) / stride + 1 + 2 * is_zero_padding;
-    int out_height = (network->feature_maps.height - kernel_size) / stride + 1;
-    int in_width_index = 0, in_height_index = 0; // started from left-upmost pixel of input
-    // if (is_zero_padding) {
-    //     in_width_index = -1;
-    //     in_height_index = -1;
-    // }
-    // int in_index_width_bound = network->feature_maps.width - kernel_size + 1 + is_zero_padding;
-    int in_index_width_bound = network->feature_maps.width - kernel_size + 1;   // -kernel_size: indeces available before first out-of-bound(width), +1: first uable to fit kernel_size
-    // int in_index_height_bound = network->feature_maps.height - kernel_size + 1 + is_zero_padding;
-    int in_index_height_bound = network->feature_maps.height - kernel_size + 1;
+    // int out_width = (network->feature_maps.width - kernel_size) / stride + 1 ;
+    int out_width = (network->feature_maps.width + 2 * reflect_padding_amount - kernel_size) / stride + 1;
+    // int out_height = (network->feature_maps.height - kernel_size) / stride + 1 ;
+    int out_height = (network->feature_maps.height + 2 * reflect_padding_amount - kernel_size) / stride + 1;
+    int in_width_index = -reflect_padding_amount, in_height_index = -reflect_padding_amount; // started from left-upmost pixel of input
+
+    int in_index_width_bound = network->feature_maps.width + reflect_padding_amount - kernel_size + 1; 
+    // int in_index_width_bound = network->feature_maps.width - kernel_size + 1;   // -kernel_size: indeces available before first out-of-bound(width), +1: first uable to fit kernel_size
+    int in_index_height_bound = network->feature_maps.height + reflect_padding_amount - kernel_size + 1; // +reflect_padding_amount: we started from -reflect_padding_amount to width + reflect_padding_amount
+    // int in_index_height_bound = network->feature_maps.height - kernel_size + 1;
+    int feature_width_as_index = network->feature_maps.width -1;
+    int feature_height_as_index = network->feature_maps.height -1;
 
     float *now_kernel = kernels;
     float *now_bias = biases;
@@ -287,7 +271,7 @@ void Network::Convolution::inference(Network *network) {
     for (int out_index = 0; out_index < out_width * out_height * out_channel_amount; ++out_index) {
 
         // get correspond left-upmost pixel of input
-        int in_left_up_index = network->feature_maps.width * in_height_index + in_width_index;
+        // int in_left_up_index = network->feature_maps.width * in_height_index + in_width_index;
 
         // for every in channels (has corresponding kernel)
         float sum = 0; 
@@ -298,17 +282,37 @@ void Network::Convolution::inference(Network *network) {
             // float *now_in_kernel = now_kernel + kernel_size * kernel_size * out_channel_amount * in_channel_index;  // In0_Out0, In0_Out1, In0_Out2, ...
             float *now_in_content = &network->feature_maps.contents_back[network->feature_maps.width * network->feature_maps.height * in_channel_index];
 
-            // one 3*3 convolution (zero padding + bias)
+            // one 3*3 convolution (reflection padding + bias)
             for (int conv_height_index = 0; conv_height_index < kernel_size; ++conv_height_index) {
+                
+                int now_in_height_index = in_height_index + conv_height_index;
+                // if (now_in_height_index < 0 || now_in_height_index >= network->feature_maps.height) { // zero padding
+                //     continue;
+                // }
+                if (now_in_height_index < 0) { // reflection padding
+                    now_in_height_index = -now_in_height_index;
+                }
+                if (now_in_height_index > feature_height_as_index) { // reflection padding
+                    now_in_height_index = feature_height_as_index - (now_in_height_index - feature_height_as_index);
+                }
+
                 for (int conv_width_index = 0; conv_width_index < kernel_size; ++conv_width_index) {
 
-                    // if (in_width_index == -1 || in_height_index == -1 || in_width_index > in_index_width_bound || in_height_index > in_index_height_bound) { // zero padding
+                    int now_in_width_index = in_width_index + conv_width_index;
+                    // if (now_in_width_index < 0 || now_in_width_index >= network->feature_maps.width) { // zero padding
                     //     continue;
                     // }
+                    if (now_in_width_index < 0) { // zero padding
+                        now_in_width_index = -now_in_width_index;
+                    }
+                    if (now_in_width_index > feature_width_as_index) { // zero padding
+                        now_in_width_index = feature_width_as_index - (now_in_width_index - feature_width_as_index);
+                    }
                     
-                    int now_in_index = in_left_up_index + network->feature_maps.width * conv_height_index + conv_width_index;
+                    // int now_in_index = in_left_up_index + network->feature_maps.width * conv_height_index + conv_width_index;
                     
-                    sum += now_in_kernel[kernel_size * conv_height_index + conv_width_index] * now_in_content[now_in_index];
+                    // sum += now_in_kernel[kernel_size * conv_height_index + conv_width_index] * now_in_content[now_in_index];
+                    sum += now_in_kernel[kernel_size * conv_height_index + conv_width_index] * now_in_content[network->feature_maps.width * now_in_height_index + now_in_width_index];
                     // if (in_channel_index == 2)
                     //     sum += 0.1f * now_in_content[now_in_index];
                     // if (in_channel_index == 0)
@@ -323,28 +327,17 @@ void Network::Convolution::inference(Network *network) {
         // update width & height index
         ++in_width_index;
         if (in_width_index == in_index_width_bound)  {   // can't go left, next row
-            in_width_index = 0;
+            in_width_index = -reflect_padding_amount;
             ++in_height_index;
 
             if (in_height_index == in_index_height_bound) { // can't go down, now kernel finished convolution 
-                in_height_index = 0;
-                // DEBUG_PRINT(*now_kernel, "%.10f");
+                in_height_index = -reflect_padding_amount;
                 now_kernel += kernel_size * kernel_size * network->feature_maps.amount; // In0_Out0, In1_Out0, In2_Out0, ...
                 ++now_bias;
                 // now_kernel += kernel_size * kernel_size; // In0_Out0, In0_Out1, In0_Out2, ...
             }
         }
     }
-
-
-    
-
-
-    // comment out this when finish!
-    // network->swap_feature_contents_buffers();
-
-
-
 
     // store in new feature map(old space reused)
 
@@ -359,12 +352,9 @@ void Network::Convolution::inference(Network *network) {
     // }
 
     
-    
     // update Network feature map info
     network->feature_maps.amount = out_channel_amount;
-    // network->feature_maps.width = (network->feature_maps.width - kernel_size) / stride + 1 + 2 * is_zero_padding;
     network->feature_maps.width = out_width;
-    // network->feature_maps.height = (network->feature_maps.height - kernel_size) / stride + 1 + 2 * is_zero_padding;
     network->feature_maps.height = out_height;
 
 

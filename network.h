@@ -54,7 +54,7 @@ private:
 
     class Convolution: public OperationLayer {
     public:
-        Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride = 1, bool is_zero_padding = false);
+        Convolution(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter, int out_channel_amount, int kernel_size, int stride = 1, int reflect_padding_amount = 0);
         ~Convolution();
         void inference(Network *network);
 
@@ -62,7 +62,7 @@ private:
         const int stride;
         const int in_channel_amount;
         const int out_channel_amount;
-        const bool is_zero_padding;
+        const int reflect_padding_amount;
         
     private:
         static int total_initialized_layer_amount;
