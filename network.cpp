@@ -1,7 +1,7 @@
 #include "network.h"
 #include "error_handler.h"
 #include <typeinfo> // `typeid` keyword for C# `is` like behavior
-
+#include <cmath>    // sqrt
 
 #define DEFAULT_MAX_FEATURE_MAP 128  // make it same as max feature map yoou have for speed
 
@@ -30,7 +30,11 @@ Network::Network(int input_channel_amount, string model_path) {
 
     // network declartion start, instances will be connected in constructors
 
+    // down sampling
     new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 9, 1, 4);    // output channel amount = 32, kernel size = 9, stride = 1, reflect_padding_amount = 4
+    new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+
+
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2);
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2);
 
@@ -282,7 +286,7 @@ void Network::Convolution::inference(Network *network) {
             // float *now_in_kernel = now_kernel + kernel_size * kernel_size * out_channel_amount * in_channel_index;  // In0_Out0, In0_Out1, In0_Out2, ...
             float *now_in_content = &network->feature_maps.contents_back[network->feature_maps.width * network->feature_maps.height * in_channel_index];
 
-            // one 3*3 convolution (reflection padding + bias)
+            // one n*n convolution (reflection padding + bias)
             for (int conv_height_index = 0; conv_height_index < kernel_size; ++conv_height_index) {
                 
                 int now_in_height_index = in_height_index + conv_height_index;
@@ -358,6 +362,100 @@ void Network::Convolution::inference(Network *network) {
     network->feature_maps.height = out_height;
 
 
+    
+    DEBUG_PRINT(Convolution::total_initialized_layer_amount--, "%d");   
+}
+
+int Network::Convolution::total_initialized_layer_amount = 0;
+
+
+
+
+Network::InstanceNormalization::InstanceNormalization(OperationLayer ** &layer_inserting_position, FILE *model_file, const int &in_channel_counter, bool is_affine):
+OperationLayer(layer_inserting_position),
+is_affine(is_affine) {
+
+    // rename for clarity + remove `const` (`fread` don't provide `const`)
+    int in_channel_amount = in_channel_counter;
+
+    // only is_affine need to read
+    if (is_affine) {
+        // get memories
+        weights = static_cast<float *>(malloc(sizeof(float) * in_channel_amount));
+        biases = static_cast<float *>(malloc(sizeof(float) * in_channel_amount));
+        if (weights == nullptr || biases == nullptr) {
+            ErrorHandler::fatal_error("insufficient memory for convoltion " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+        }
+
+        // load model file (.model to .bin)
+        if (fread(weights, sizeof(float), in_channel_amount, model_file) < static_cast<size_t>(in_channel_amount)) {
+            ErrorHandler::fatal_error("model in file and model constructed mismatched in Instance Normalization " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+        }
+        if (fread(biases, sizeof(float), in_channel_amount, model_file) < static_cast<size_t>(in_channel_amount)) {
+            ErrorHandler::fatal_error("model in file and model constructed mismatched in Instance Normalization " + to_string(total_initialized_layer_amount), __FILE__, __LINE__);
+        }
+    }
+
+    ++total_initialized_layer_amount;   // ++init index
+}
+
+
+Network::InstanceNormalization::~InstanceNormalization() {
+    free(weights);
+    free(biases);
+}
+
+
+void Network::InstanceNormalization::inference(Network *network) {
+
+    // channel-wise variable
+    int feature_map_total_pixels = network->feature_maps.width * network->feature_maps.height;
+    float *value_mean_differ_storage = network->feature_maps.contents_back; // utilize double buffer to store every `value - mean` of pixels 
+    float *now_weight = weights;
+    float *now_bias = biases;
+
+    // every channel
+    for (int channel_index = 0; channel_index < network->feature_maps.amount; ++channel_index) {
+
+        float *now_feature_map = &network->feature_maps.contents_front[feature_map_total_pixels * channel_index];
+
+        // calculate mean
+        float mean = 0;
+        for (int i = 0; i < feature_map_total_pixels; ++i) {
+            mean += now_feature_map[i];
+        }
+        mean /= static_cast<float>(feature_map_total_pixels);
+
+        // calculate std
+        float std = 0;
+        for (int i = 0; i < feature_map_total_pixels; ++i) {
+            value_mean_differ_storage[i] = now_feature_map[i] - mean;
+            std += value_mean_differ_storage[i] * value_mean_differ_storage[i] + 0.00001f;  // 0.00001f: pytorch eps https://pytorch.org/docs/stable/generated/torch.nn.InstanceNorm2d.html
+        }
+        std /= static_cast<float>(feature_map_total_pixels);
+        std = sqrtf(std);
+    
+
+        // normalization
+        for (int i = 0; i < feature_map_total_pixels; ++i) {
+            now_feature_map[i] = value_mean_differ_storage[i] / std;    // reused calculated value_mean_differ
+
+            // affine transform if needed
+            if (is_affine) {
+                now_feature_map[i] = now_feature_map[i] * *now_weight + *now_bias;
+                // now_feature_map[i] = now_feature_map[i] * *now_weight;
+            }
+        }
+
+        // next affine transform
+        if (is_affine) {
+            ++now_weight;
+            ++now_bias;
+        }
+    }
+
+
+
     // save indivual channels
     for (int i = 0; i < network->feature_maps.amount; ++i) {
         string output_str = "test_outputs/conv0_" + to_string(i) + ".jpg";
@@ -377,7 +475,9 @@ void Network::Convolution::inference(Network *network) {
             ErrorHandler::fatal_error("fail to save " + output_str, __FILE__, __LINE__);
         }
     }
-    DEBUG_PRINT(total_initialized_layer_amount--, "%d");   
+
+    DEBUG_PRINT(InstanceNormalization::total_initialized_layer_amount--, "%d");
 }
 
-int Network::Convolution::total_initialized_layer_amount = 0;
+
+int Network::InstanceNormalization::total_initialized_layer_amount = 0;

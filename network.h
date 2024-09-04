@@ -70,6 +70,19 @@ private:
         float *biases = nullptr;
     };
 
+    class InstanceNormalization: public OperationLayer {
+    public:
+        InstanceNormalization(OperationLayer ** &layer_inserting_position, FILE *model_file, const int &in_channel_counter, bool is_affine);
+        ~InstanceNormalization();
+        void inference(Network *network);
+
+    private:
+        static int total_initialized_layer_amount;
+        const bool is_affine;
+        float *weights = nullptr;
+        float *biases = nullptr;
+    };
+
 
     // double buffer technique, swap to preserve front to back, then can write data to new front
     void swap_feature_contents_buffers() {
