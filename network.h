@@ -100,6 +100,9 @@ private:
         feature_maps.contents_front = temp; 
     }
 
+    void residual_block() {
+        
+    }
 
     FeatureMaps feature_maps = (FeatureMaps){.contents_front = nullptr, .contents_back = nullptr, .amount = 0, .width = 0, .height = 0}; // default has no feature maps
     OperationLayer *layers = nullptr;

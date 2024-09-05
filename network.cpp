@@ -35,11 +35,15 @@ Network::Network(int input_channel_amount, string model_path) {
     new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
     new ReLU(inserting_layer_position);
 
-    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2);
-    // new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
-    // new ReLU(inserting_layer_position);
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 2, 1);        // output channel amount = 64, kernel size = 3, stride = 2
+    new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(inserting_layer_position);
 
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2, 1);        // output channel amount = 128, kernel size = 3, stride = 2
+    new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(inserting_layer_position);
 
+    // 
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2);
 
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
@@ -183,11 +187,38 @@ void Network::inference() {
         return ;
     }
 
+    int layer_num = 0;
+
     // every layer do inference, done!
     OperationLayer *now_layer = layers;
     while (now_layer != nullptr) {
         now_layer->inference(this);
         now_layer = now_layer->next;
+
+
+        // save indivual channels
+        if (layer_num == 8) {
+            for (int i = 0; i < feature_maps.amount; ++i) {
+                string output_str = "test_outputs/conv0_" + to_string(i) + ".png";
+                stbi_uc image[feature_maps.width * feature_maps.height];
+                float *ori_image = &feature_maps.contents_front[i * feature_maps.width * feature_maps.height];
+                for (int i = 0; i < feature_maps.width * feature_maps.height; ++i) { // value rearrangement
+                    float noraml_value = ori_image[i] * 255.0f; // to normal float
+                    if (noraml_value > 255.0f) // clipping (needed!)
+                        noraml_value = 255.0f;
+                    if (noraml_value < 0.0f)
+                        noraml_value = 0.0f;
+
+                    image[i] = static_cast<stbi_uc>(noraml_value); 
+                }
+
+                if (stbi_write_png(output_str.c_str(), feature_maps.width, feature_maps.height, 1, image, feature_maps.width) == 0) { 
+                    ErrorHandler::fatal_error("fail to save " + output_str, __FILE__, __LINE__);
+                }
+            }
+        }
+
+        ++layer_num;
     }
 }
 
@@ -260,6 +291,7 @@ void Network::Convolution::inference(Network *network) {
     
 
     // int out_width = (network->feature_maps.width - kernel_size) / stride + 1 ;
+    // int out_width = (network->feature_maps.width + 2 * reflect_padding_amount - kernel_size + 1) / stride;
     int out_width = (network->feature_maps.width + 2 * reflect_padding_amount - kernel_size) / stride + 1;
     // int out_height = (network->feature_maps.height - kernel_size) / stride + 1 ;
     int out_height = (network->feature_maps.height + 2 * reflect_padding_amount - kernel_size) / stride + 1;
@@ -310,10 +342,10 @@ void Network::Convolution::inference(Network *network) {
                     // if (now_in_width_index < 0 || now_in_width_index >= network->feature_maps.width) { // zero padding
                     //     continue;
                     // }
-                    if (now_in_width_index < 0) { // zero padding
+                    if (now_in_width_index < 0) { // reflection padding
                         now_in_width_index = -now_in_width_index;
                     }
-                    if (now_in_width_index > feature_width_as_index) { // zero padding
+                    if (now_in_width_index > feature_width_as_index) { // reflection padding
                         now_in_width_index = feature_width_as_index - (now_in_width_index - feature_width_as_index);
                     }
                     
@@ -333,10 +365,10 @@ void Network::Convolution::inference(Network *network) {
         // network->feature_maps.contents_front[out_index] = sum;
 
         // update width & height index
-        ++in_width_index;
+        in_width_index += stride;
         if (in_width_index == in_index_width_bound)  {   // can't go left, next row
             in_width_index = -reflect_padding_amount;
-            ++in_height_index;
+            in_height_index += stride;
 
             if (in_height_index == in_index_height_bound) { // can't go down, now kernel finished convolution 
                 in_height_index = -reflect_padding_amount;
@@ -455,28 +487,6 @@ void Network::InstanceNormalization::inference(Network *network) {
         if (is_affine) {
             ++now_weight;
             ++now_bias;
-        }
-    }
-
-
-
-    // save indivual channels
-    for (int i = 0; i < network->feature_maps.amount; ++i) {
-        string output_str = "test_outputs/conv0_" + to_string(i) + ".jpg";
-        stbi_uc image[network->feature_maps.width * network->feature_maps.height];
-        float *ori_image = &network->feature_maps.contents_front[i * network->feature_maps.width * network->feature_maps.height];
-        for (int i = 0; i < network->feature_maps.width * network->feature_maps.height; ++i) { // value rearrangement
-            float noraml_value = ori_image[i] * 255.0f; // to normal float
-            if (noraml_value > 255.0f) // clipping (needed!)
-                noraml_value = 255.0f;
-            if (noraml_value < 0.0f)
-                noraml_value = 0.0f;
-
-            image[i] = static_cast<stbi_uc>(noraml_value); 
-        }
-
-        if (stbi_write_jpg(output_str.c_str(), network->feature_maps.width, network->feature_maps.height, 1, image, 100) == 0) { 
-            ErrorHandler::fatal_error("fail to save " + output_str, __FILE__, __LINE__);
         }
     }
 

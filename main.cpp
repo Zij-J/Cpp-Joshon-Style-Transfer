@@ -16,9 +16,9 @@ int main(void) {
     // image transform
     net.inference();
     
-    // int halt;
-    // cout << "enter something to continue..." << endl;
-    // cin >> halt;
+    int halt;
+    cout << "enter something to continue..." << endl;
+    cin >> halt;
     
 
     // store image
