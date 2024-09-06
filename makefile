@@ -48,8 +48,8 @@ debug: $(EXE)
 	
 # release build
 .PHONY: release
-debug: FLAGS := $(RELEASE_FLAGS)
-debug: $(EXE)
+release: FLAGS := $(RELEASE_FLAGS)
+release: $(EXE)
 
 # remove all .d, .o and .exe by `make clean`
 .PHONY: clean

@@ -13,7 +13,7 @@
 #define GREEN_NORMALIZE_STD 0.224f
 #define BLUE_NORMALIZE_STD 0.225f
 
-// 3 -> 32 -> 64 -> 128
+// 3 -> 32 -> 64 -> 128 
 // 9*9 stride 1, 3*3 stide 2, 3*3 stide 2
 // w*h*3 -> (w-2)*(h-2)*32 -> (w-6)*(h-6)*64 -> (w-10)*(h-10)*128 
 // 3wh -> 32wh - 128(w+h) + 128 -> 64wh -48^2(w+h) + 64^2
@@ -43,9 +43,14 @@ Network::Network(int input_channel_amount, string model_path) {
     new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
     new ReLU(inserting_layer_position);
 
-    // 
-    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 2);
+    // Residual Blocks
+    new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
+    new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
+    new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
+    new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
+    new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
 
+    // upsampling
     // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
 
 
@@ -197,7 +202,7 @@ void Network::inference() {
 
 
         // save indivual channels
-        if (layer_num == 8) {
+        if (layer_num == 13) {
             for (int i = 0; i < feature_maps.amount; ++i) {
                 string output_str = "test_outputs/conv0_" + to_string(i) + ".png";
                 stbi_uc image[feature_maps.width * feature_maps.height];
@@ -512,3 +517,68 @@ void Network::ReLU::inference(Network *network) {
 }
 
 int Network::ReLU::total_initialized_layer_amount = 0;
+
+
+
+
+Network::ResidualBlock::ResidualBlock(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter):
+OperationLayer(layer_inserting_position) {
+    
+    OperationLayer **owned_inserting_layer_position = &layers;    // recording owned position where layer will be
+    int out_channel_number = in_channel_counter;    // rename for clarity
+
+    // new owned preset layers
+    new Convolution(owned_inserting_layer_position, model_file, in_channel_counter, out_channel_number, 3, 1, 1); // kernel size = 3, stride = 1, padding = 1
+    new InstanceNormalization(owned_inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(owned_inserting_layer_position);
+
+    new Convolution(owned_inserting_layer_position, model_file, in_channel_counter, out_channel_number, 3, 1, 1); // kernel size = 3, stride = 1, padding = 1
+    new InstanceNormalization(owned_inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(owned_inserting_layer_position);
+    
+    ++total_initialized_layer_amount;
+}
+
+Network::ResidualBlock::~ResidualBlock() {
+    // free owned layers (base destructor `virtual`ed, can free derived)
+    OperationLayer *now_layer = layers;
+    while (now_layer != nullptr) {
+        OperationLayer *next_layer = now_layer->next;
+        delete now_layer;
+        now_layer = next_layer;
+    }
+}
+
+void Network::ResidualBlock::inference(Network *network) {
+
+    // save results before inference
+    int total_pixels_amount = network->feature_maps.width * network->feature_maps.height * network->feature_maps.amount;
+    float *residual = static_cast<float *>(malloc(sizeof(float) *total_pixels_amount)); // not use `alloca` to prevent lacking of memory 
+    if (residual == nullptr) {
+        ErrorHandler::fatal_error("insufficient memory for residual inference!", __FILE__, __LINE__);
+    }
+    memcpy(residual, network->feature_maps.contents_front, total_pixels_amount * sizeof(float));
+
+    // inference to 1 layer before end (to InstanceNormalization) 
+    OperationLayer *now_layer = layers;
+    while (now_layer->next != nullptr) {
+        now_layer->inference(network);
+        now_layer = now_layer->next;
+    }
+
+    // plus residual back
+    for (int i = 0; i < total_pixels_amount; ++i) {
+        network->feature_maps.contents_front[i] += residual[i]; 
+    }
+    DEBUG_PRINT(ResidualBlock::total_initialized_layer_amount, "%d plused");
+
+    // do last inference (relu)
+    now_layer->inference(network);
+
+    // free!!
+    free(residual);
+    DEBUG_PRINT(ResidualBlock::total_initialized_layer_amount--, "%d");
+}
+
+
+int Network::ResidualBlock::total_initialized_layer_amount = 0;

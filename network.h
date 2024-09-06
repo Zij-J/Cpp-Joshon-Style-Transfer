@@ -93,15 +93,24 @@ private:
         static int total_initialized_layer_amount;
     };
 
+
+    class ResidualBlock: public OperationLayer { // Residual Block has special inference process, need to be class
+    public:
+        ResidualBlock(OperationLayer ** &layer_inserting_position, FILE *model_file, int &in_channel_counter);
+        ~ResidualBlock();
+        void inference(Network *network);
+
+    private:
+        static int total_initialized_layer_amount;
+        OperationLayer *layers = nullptr;
+    };
+
+
     // double buffer technique, swap to preserve front to back, then can write data to new front
     void swap_feature_contents_buffers() {
         float *temp = feature_maps.contents_back; 
         feature_maps.contents_back = feature_maps.contents_front;
         feature_maps.contents_front = temp; 
-    }
-
-    void residual_block() {
-        
     }
 
     FeatureMaps feature_maps = (FeatureMaps){.contents_front = nullptr, .contents_back = nullptr, .amount = 0, .width = 0, .height = 0}; // default has no feature maps
