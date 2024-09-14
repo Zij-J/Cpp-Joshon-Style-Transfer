@@ -1,4 +1,5 @@
 #include "network.h"
+#include "code_tester.h"
 
 #define INPUT_IMAGE "contents/3.jpg"
 #define MODEL "models/mosaic.bin"
@@ -14,11 +15,8 @@ int main(void) {
     net.input_image(INPUT_IMAGE);
     
     // image transform
-    net.inference();
-    
-    int halt;
-    cout << "enter something to continue..." << endl;
-    cin >> halt;
+    profil_timer([&net](){ net.inference(); }, 1, false, __FILE__, __LINE__);
+    // net.inference();
     
 
     // store image

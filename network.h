@@ -105,6 +105,25 @@ private:
         OperationLayer *layers = nullptr;
     };
 
+    
+    class Upsampling: public OperationLayer {   // 'nearest' upsampling of pytorch, scaling = 2
+    public:
+        Upsampling(OperationLayer ** &layer_inserting_position, const int &in_channel_counter,int scaling_factor): 
+        OperationLayer(layer_inserting_position), 
+        scaling_factor(scaling_factor), 
+        out_channel_amount(in_channel_counter) {
+            ++total_initialized_layer_amount;
+        }
+        ~Upsampling() {}
+        void inference(Network *network);
+
+        const int scaling_factor;
+        const int out_channel_amount;   // for calculating total max buffer needed
+
+    private:
+        static int total_initialized_layer_amount;
+    };
+
 
     // double buffer technique, swap to preserve front to back, then can write data to new front
     void swap_feature_contents_buffers() {

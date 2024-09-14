@@ -5,6 +5,12 @@
 
 #define DEFAULT_MAX_FEATURE_MAP 128  // make it same as max feature map yoou have for speed
 
+// close print messages when a layer fininsh calculation
+// #undef DEBUG_PRINT
+// #define DEBUG_PRINT(n, conversion_spceifier) ;
+#define TEST_OUPUT_LAYER_NUM 0
+// #define TEST_OUPUT_CHANNEL_NUM 32
+
 // input image tensor normalizing values from ImageNet
 #define RED_NORMALIZE_MEAN 0.485f
 #define GREEN_NORMALIZE_MEAN 0.456f
@@ -51,8 +57,17 @@ Network::Network(int input_channel_amount, string model_path) {
     new ResidualBlock(inserting_layer_position, model_file, in_channel_counter);
 
     // upsampling
-    // new Convolution(inserting_layer_position, model_file, in_channel_counter, 128, 3, 1);   // residual block
+    new Upsampling(inserting_layer_position, in_channel_counter, 2);    // scaling factor = 2
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 64, 3, 1, 1);   // output channel amount = 64, kernel size = 3, stride = 1, reflect_padding_amount = 1
+    new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(inserting_layer_position);
 
+    new Upsampling(inserting_layer_position, in_channel_counter, 2);    // scaling factor = 2
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 32, 3, 1, 1);   // output channel amount = 64, kernel size = 3, stride = 1, reflect_padding_amount = 1
+    new InstanceNormalization(inserting_layer_position, model_file, in_channel_counter, true);
+    new ReLU(inserting_layer_position);
+
+    new Convolution(inserting_layer_position, model_file, in_channel_counter, 3, 9, 1, 4); // output channel amount = 64, kernel size = 9, stride = 1, reflect_padding_amount = 4
 
     // close weight file
     fclose(model_file);
@@ -120,6 +135,17 @@ void Network::input_image(string file_path) {
             now_feature_height = (now_feature_height + 2 * conv_layer->reflect_padding_amount) / conv_layer->stride + 1;
 
             int now_max_pixels = (now_feature_width * now_feature_height) * conv_layer->out_channel_amount; // a output = every input has kerenl, sum them (so no input channel amount needed)
+            if (max_pixel_amount < now_max_pixels) {
+                max_pixel_amount = now_max_pixels;
+            }
+        }
+        else if (typeid(*now_layer).hash_code() == typeid(Upsampling).hash_code()) {  // `now_layer` is `Upsampling`
+            Upsampling *up_layer = static_cast<Upsampling *>(now_layer); 
+
+            now_feature_width *= up_layer->scaling_factor;
+            now_feature_height *= up_layer->scaling_factor;
+
+            int now_max_pixels = (now_feature_width * now_feature_height) * up_layer->out_channel_amount; // a output = every input has kerenl, sum them (so no input channel amount needed)
             if (max_pixel_amount < now_max_pixels) {
                 max_pixel_amount = now_max_pixels;
             }
@@ -202,7 +228,7 @@ void Network::inference() {
 
 
         // save indivual channels
-        if (layer_num == 13) {
+        if (layer_num == TEST_OUPUT_LAYER_NUM) {
             for (int i = 0; i < feature_maps.amount; ++i) {
                 string output_str = "test_outputs/conv0_" + to_string(i) + ".png";
                 stbi_uc image[feature_maps.width * feature_maps.height];
@@ -582,3 +608,43 @@ void Network::ResidualBlock::inference(Network *network) {
 
 
 int Network::ResidualBlock::total_initialized_layer_amount = 0;
+
+
+
+// Segmentation fault!!
+void Network::Upsampling::inference(Network *network) { // scaling = 2, YAGNI
+
+    network->swap_feature_contents_buffers(); // using buffer for faster data arrangement
+
+    // int all_total_pixels = network->feature_maps.width * network->feature_maps.height * network->feature_maps.amount;
+    int out_width = network->feature_maps.width * 2;
+    float *now_contents_front = network->feature_maps.contents_front;
+    float *now_contents_back = network->feature_maps.contents_back;
+
+    // every channel
+    for (int channel_index = 0; channel_index < network->feature_maps.amount; ++channel_index) {
+        // expand it
+        for (int height_index = 0; height_index < network->feature_maps.height; ++height_index) {
+            for (int width_index = 0; width_index < network->feature_maps.width; ++width_index) {
+                // width, pixel * 2
+                *now_contents_front = *now_contents_back;
+                ++now_contents_front;
+                *now_contents_front = *now_contents_back;
+                ++now_contents_front;
+            
+                ++now_contents_back;
+            }
+            // height, pixel * 2
+            memcpy(now_contents_front, now_contents_front - out_width, out_width * sizeof(float));
+            now_contents_front += out_width;
+        }   
+    }
+
+    // update feature map info
+    network->feature_maps.width = out_width;
+    network->feature_maps.height *= 2;
+
+    DEBUG_PRINT(Upsampling::total_initialized_layer_amount--, "%d");
+}
+
+int Network::Upsampling::total_initialized_layer_amount = 0;
