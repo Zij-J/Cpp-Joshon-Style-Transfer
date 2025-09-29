@@ -4,8 +4,7 @@
 /*.o
 /*.d
 
-# input, output, model file
-/contents
+# output, model file
 /outputs
 /test_outputs
 /models

@@ -1,9 +1,9 @@
 #include "network.h"
 #include "code_tester.h"
 
-#define INPUT_IMAGE "contents/3.jpg"
+#define INPUT_IMAGE "contents/deadcell.jpg"
 #define MODEL "models/mosaic.bin"
-#define OUTPUT_IMAGE "outputs/3_stylized.png"
+#define OUTPUT_IMAGE "outputs/deadcell_stylized.png"
 
 
 int main(void) {
